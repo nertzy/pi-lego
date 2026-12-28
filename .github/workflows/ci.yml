@@ -15,6 +15,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 env:
   PI_VERSION: ${{ inputs.pi-version || (github.event_name == 'schedule' && 'latest') || '' }}
 
@@ -22,6 +26,7 @@ jobs:
   lint:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -30,17 +35,14 @@ jobs:
           node-version: 24.x
           cache: npm
       - run: npm ci
-      - name: Install actionlint
-        shell: bash
-        run: |
-          mkdir -p "$RUNNER_TEMP/actionlint"
-          bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/914e7df21a07ef503a81201c76d2b11c789d3fca/scripts/download-actionlint.bash) \
-            1.7.12 "$RUNNER_TEMP/actionlint"
-          echo "$RUNNER_TEMP/actionlint" >> "$GITHUB_PATH"
-      - run: npm run lint
+      - run: npm run lint:biome && npm run lint:markdown
+      - uses: jdx/arbitre@5af0583c9b2d2fa84da88c0fa459e941abdee12b # v3.2.0
+        with:
+          strict-exit: true
 
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       matrix:
         node-version: [24.x, 26.x]
@@ -54,6 +56,8 @@ jobs:
       - name: Install locked dependencies
         if: env.PI_VERSION == ''
         run: npm ci
+      # Scheduled and manual runs intentionally test against fresh unlocked dependencies and a chosen pi release.
+      # arbitre ignore=unlocked-install,adhoc-packages
       - name: Install the newest dependencies and pi ${{ env.PI_VERSION }}, skipping releases under a day old
         if: env.PI_VERSION != ''
         run: |
@@ -63,6 +67,8 @@ jobs:
           node -p '"pi " + require("./node_modules/@earendil-works/pi-coding-agent/package.json").version'
       - run: npm test
       - run: npm run typecheck
+      # Install the packed tarball into a throwaway prefix to verify the published package shape.
+      # arbitre ignore=adhoc-packages
       - name: Smoke-test the published package shape
         shell: bash
         run: |
